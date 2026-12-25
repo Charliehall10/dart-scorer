@@ -7,7 +7,7 @@ const fresh = () => ({
   players: [],
   games: [],
   current: null,
-  settings: { voice: true, sound: true, sens: 0.5, debug: false, cam: '', zoom: 1, useCam: true },
+  settings: { voice: true, sound: true, sens: 0.5, debug: false, cam: '', zoom: 1, useCam: true, track: true },
   calib: null
 });
 

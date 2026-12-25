@@ -2,6 +2,7 @@ import { drawBoard, scoreAt, label, val, miss, mk, bedCentre, bedKey, CAL_PTS, C
 import { Detector, openCamera, listCameras, homography, apply } from './vision.js';
 import { GAMES, derive, newGame, addDart, undo, replaceDart, finishTurn } from './games.js';
 import { playerStats, gameSummary } from './stats.js';
+import { autoAlign, track, turnPts, MIN_QUALITY } from './autocal.js';
 import * as store from './store.js';
 
 const data = store.load();
@@ -82,7 +83,7 @@ camEl.id = 'cam';
 camEl.innerHTML = '<video playsinline muted autoplay></video><canvas></canvas><div class="status" data-s=""><i></i><span>Camera off</span></div>';
 const video = camEl.querySelector('video'), overlay = camEl.querySelector('canvas'), statusEl = camEl.querySelector('.status');
 video.muted = true; video.playsInline = true;
-const cam = { stream: null, vw: 0, vh: 0, det: new Detector(), raf: 0, last: 0, awaiting: false, emptyRef: null, drag: null, pts: null, wires: null, test: [], wl: null, want: false };
+const cam = { stream: null, vw: 0, vh: 0, det: new Detector(), raf: 0, last: 0, awaiting: false, emptyRef: null, drag: null, pts: null, wires: null, test: [], wl: null, want: false, lastTrack: 0, lastMove: 0, aligning: false };
 
 function setStatus(s, text) { statusEl.dataset.s = s; statusEl.lastChild.textContent = text; }
 const camLive = () => !!(cam.stream && cam.det.ready);
@@ -147,9 +148,65 @@ async function startCamera() {
   clearInterval(cam.raf);
   cam.raf = setInterval(loop, 66); // a timer keeps going even when the window is partly covered
   wake();
-  setStatus(cam.det.ready ? 'watch' : '', cam.det.ready ? 'Watching the board' : 'Set up the camera first');
+  setStatus(cam.det.ready ? 'watch' : '', cam.det.ready ? 'Watching the board' : 'Finding the board…');
   render();
+  if (!calibOK()) setTimeout(() => runAlign(true), 900); // let the exposure settle first
   return true;
+}
+
+// Find the board automatically and save the fit.
+function runAlign(quiet) {
+  if (!cam.stream || cam.aligning) return false;
+  cam.aligning = true;
+  setStatus('move', 'Finding the board…');
+  let r;
+  try { r = autoAlign(video); } catch (e) { r = { ok: false, msg: 'Auto-align failed: ' + e.message }; }
+  cam.aligning = false;
+  if (!r.ok) {
+    setStatus('', quiet && !data.calib ? 'Tap Auto-align, or drag the dots' : 'Board not found');
+    if (!quiet || view === 'camera') toast(r.msg);
+    return false;
+  }
+  applyCalib(r.pts);
+  if (view === 'camera') render();
+  setStatus('watch', 'Board found. Check the lines sit on the wires');
+  if (!quiet) toast('Board lined up. If 20 isn’t at the top, tap Turn.');
+  return true;
+}
+
+function applyCalib(pts) {
+  data.calib = { pts: pts.map(p => [+p[0].toFixed(5), +p[1].toFixed(5)]), ar: cam.vw / cam.vh };
+  save();
+  configure();
+}
+
+// Small wobbles of the tripod: re-fit near the current points every few seconds.
+function keepAligned(t) {
+  if (!S.track || !calibOK() || cam.drag || cam.aligning || cam.det.state !== 'idle') return;
+  if (t - cam.lastTrack < 4000 || t - cam.lastMove < 1500) return;
+  cam.lastTrack = t;
+  let r = null;
+  try { r = track(video, data.calib.pts); } catch { return; }
+  if (!r) return;
+  if (r.quality < MIN_QUALITY) {
+    // lost it (camera knocked?) - look for the board from scratch, unless someone is in the way
+    if (r.before < MIN_QUALITY * 0.6) runAlign(true);
+    return;
+  }
+  if (r.shift > 0.35 && r.quality >= r.before) {
+    const awaiting = cam.awaiting;
+    applyCalib(r.pts);
+    cam.awaiting = awaiting;
+    cam.emptyRef = null;
+    if (view === 'camera') setStatus('watch', 'Followed the board');
+  }
+}
+
+// When no darts should be in the board, the current picture can be the 'clear board' reference.
+function boardShouldBeEmpty() {
+  if (cam.awaiting) return false;
+  const g = data.current;
+  return !g || !derive(g).open;
 }
 
 function stopCamera() {
@@ -182,8 +239,13 @@ function loop() {
   if (cam.det.ready && !cam.drag && (view === 'play' || view === 'camera')) {
     cam.det.base = cam.emptyRef;
     const e = cam.det.step(video, t);
-    if (!cam.emptyRef && cam.det.ref && view === 'play') cam.emptyRef = cam.det.ref;
-    if (e) onCam(e);
+    if (!cam.emptyRef && cam.det.ref && view === 'play' && boardShouldBeEmpty()) cam.emptyRef = cam.det.ref;
+    if (e) {
+      if (e.kind !== 'none') cam.lastMove = t;
+      if (e.kind === 'big') cam.lastTrack = Math.min(cam.lastTrack, t - 2500); // the camera may have been knocked
+      onCam(e);
+    }
+    keepAligned(t);
   }
   drawOverlay();
 }
@@ -592,7 +654,7 @@ function vPlay() {
   let camPart = '';
   if (showCam) {
     if (cam.stream) camPart = `<div class="cam-slot"></div>`;
-    else camPart = `<div class="cam-off">${data.calib ? `<p>Camera is off.</p><button class="btn ok" data-a="camon">Start camera</button>` : `<p>The camera isn’t set up yet, so tap in each dart for now.</p><button class="btn" data-a="go" data-v="camera">Set up camera</button>`}</div>`;
+    else camPart = `<div class="cam-off"><p>${data.calib ? 'Camera is off.' : 'Start the camera and it will find the board by itself.'}</p><button class="btn ok" data-a="camon">Start camera</button></div>`;
   }
   const lastLine = !L && last ? `<p class="small mute">Last turn: ${esc(pname(g, last.p))} ${last.darts.map(label).join(', ')}${g.type === 'x01' || g.type === 'free' ? ' = ' + (last.bust ? 'bust' : last.pts) : ''}</p>` : '';
   const nextLabel = cam.awaiting ? 'Next' : L ? 'End turn' : 'Skip';
@@ -762,7 +824,9 @@ function vCamera() {
   return `<div class="bar"><h2>Camera setup</h2>${cam.stream ? '<button class="btn ghost" data-a="camoff">Stop camera</button>' : ''}</div>
   <div class="camwrap">
     ${cam.stream ? '<div class="cam-slot"></div>' : `<div class="cam-off"><p>Start the camera, then line the yellow guide up with your board.</p><button class="btn ok" data-a="camon">Start camera</button></div>`}
-    ${cam.stream ? `<p><b>Drag the four yellow dots</b> onto the outer edge of the double ring, in the middle of 20, 6, 3 and 11. The guide lines should then sit on the wires of your board. The magnifier helps you place each dot exactly.</p>
+    ${cam.stream ? `<div class="row"><button class="btn go grow" data-a="autoalign">Auto-align</button><button class="btn" data-a="turn" ${data.calib ? '' : 'disabled'}>Turn</button></div>
+      <p class="small mute">Auto-align finds the board for you. If the yellow lines are on the board but 20 isn’t where it should be, tap Turn. To fine-tune by hand, drag the four dots onto the outer edge of the double ring at 20, 6, 3 and 11.</p>
+      <label class="sw"><span>Keep aligned automatically<br><span class="small mute">Follows the board if the phone or tripod moves a little.</span></span><input type="checkbox" id="track" data-a="track" ${S.track ? 'checked' : ''}></label>
       <div class="card stack">
         <p>Test: throw a dart. Last seen: <b id="seen">${esc(cam.test.map(label).join(', ') || 'nothing yet')}</b></p>
         <label class="sw"><span>Sensitivity<br><span class="small mute">Raise it if darts are missed, lower it if it sees darts that aren’t there.</span></span></label>
@@ -883,6 +947,8 @@ const A = {
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   },
   import: () => document.getElementById('impfile')?.click(),
+  autoalign: () => runAlign(false),
+  turn: () => { if (data.calib) { applyCalib(turnPts(data.calib.pts, 1, cam.vw, cam.vh)); setStatus('watch', 'Turned. Is 20 at the top now?'); } },
   resetpts: () => { cam.pts = defaultPts(); cam.wires = buildWires(cam.pts); data.calib = null; cam.det.ready = false; save(); setStatus('', 'Drag the dots onto the board'); }
 };
 
@@ -897,6 +963,7 @@ app.addEventListener('change', async e => {
   const a = el.dataset.a;
   if (a === 'usecam') A.usecam(el);
   if (a === 'debug') { S.debug = el.checked; save(); }
+  if (a === 'track') { S.track = el.checked; save(); }
   if (a === 'voice') { S.voice = el.checked; save(); if (S.voice) speak('One hundred and eighty!'); }
   if (a === 'sound') { S.sound = el.checked; save(); beep(); }
   if (a === 'stype') { ui.statsType = el.value; render(); }

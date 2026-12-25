@@ -43,6 +43,7 @@ export function simStream(opt = {}) {
 
   const darts = [];
   let hand = 0;
+  const off = [0, 0]; // tripod wobble: shift the whole picture
   const flightCols = ['#e0412f', '#2a7fd4', '#f2c230'];
 
   function drawDart(d) {
@@ -71,13 +72,16 @@ export function simStream(opt = {}) {
   let frame = 0;
   function paint() {
     frame++;
-    c.putImageData(base, 0, 0);
+    c.fillStyle = '#5a4b3c'; c.fillRect(0, 0, W, H);
+    c.putImageData(base, off[0], off[1]);
+    c.save(); c.translate(off[0], off[1]);
     const flick = Math.sin(frame / 7) * 0.015;
     if (flick > 0) { c.fillStyle = `rgba(255,255,255,${flick})`; c.fillRect(0, 0, W, H); }
     for (const d of darts) {
       if (d.wob > 0) { d.wob--; d.lean = d.lean0 + Math.sin(d.wob) * 0.04 * d.wob / 6; }
       drawDart(d);
     }
+    c.restore();
     if (hand > 0) {
       hand--;
       const k = hand / 30;
@@ -95,6 +99,7 @@ export function simStream(opt = {}) {
     throw(x, y, o = {}) { const lean = o.lean ?? (Math.random() - 0.5) * 0.3; darts.push({ x, y, lean, lean0: lean, tilt: o.tilt ?? (Math.random() - 0.5) * 0.2, wob: 6, col: flightCols[darts.length % 3] }); },
     pull() { hand = 30; },
     clear() { darts.length = 0; },
+    nudge(dx, dy) { off[0] += dx; off[1] += dy; },
     darts
   };
   return cv.captureStream(30);

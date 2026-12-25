@@ -19,8 +19,9 @@ Per player: 3-dart average, first-9 average, checkout %, 180s, 140+, 100+, highe
 
 ## Camera setup
 1. Mount the camera so it sees the darts side-on: a webcam clipped to a ring light around the board works best, or a phone on a stand to one side.
-2. In the Camera tab, drag the four dots onto the outer edge of the double ring at 20, 6, 3 and 11.
-3. Throw a test dart. Adjust the sensitivity if darts are missed or phantom darts appear.
+2. Start the camera. It finds the board by its red and green rings and lines itself up. If 20 isn't where the app put it, tap **Turn**. You can still fine-tune by dragging the four dots.
+3. Leave **Keep aligned automatically** on: it re-checks the board every few seconds, so a wobbly tripod or a knocked phone is corrected by itself.
+4. Throw a test dart. Adjust the sensitivity if darts are missed or phantom darts appear.
 
 Each dart is scored when the picture settles after it lands. After three darts, pull them out: the game moves on to the next player once the board is clear. Tap any dart to correct it.
 

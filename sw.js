@@ -1,6 +1,6 @@
 // Offline support: serve from cache straight away, refresh the cache in the background.
-const CACHE = 'dart-scorer-v1';
-const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/board.js', 'js/vision.js', 'js/games.js', 'js/stats.js', 'js/store.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
+const CACHE = 'dart-scorer-v2';
+const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/board.js', 'js/vision.js', 'js/games.js', 'js/stats.js', 'js/store.js', 'js/autocal.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
